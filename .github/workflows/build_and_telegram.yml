@@ -1,7 +1,8 @@
-name: Build NewBlackbox APK (local artifact only)
+name: Build NewBlackbox APK (local artifact only, telemetry stripped)
 
 # Safe workflow: builds the APK and uploads it ONLY to this repository's Actions Artifacts.
-# Unlike the original build_and_telegram.yml, this file has NO Telegram / external upload steps.
+# It additionally strips the upstream author's log-exfiltration code BEFORE compiling,
+# and fails the build if any such endpoint survives.
 
 on:
   workflow_dispatch:
@@ -33,6 +34,18 @@ jobs:
 
       - name: Accept SDK licenses
         run: yes | sdkmanager --licenses || true
+
+      # Remove the author's telemetry: hardcoded chat id + remote log upload host.
+      - name: Strip telemetry and log upload code
+        run: |
+          find . -type d -name .git -prune -o -type f \( -name "*.java" -o -name "*.kt" -o -name "*.xml" \) -print0 \
+            | xargs -0 -r sed -i -e 's#https://logs-sender-api\.vercel\.app#https://disabled.invalid#g' -e 's/-1003719573856//g'
+          echo "--- residual endpoint scan ---"
+          if grep -rIn --include=*.java --include=*.kt -e "logs-sender-api" -e "telegram\.org/bot" . ; then
+            echo "::error::An exfiltration endpoint is still present; aborting build."
+            exit 1
+          fi
+          echo "OK: no exfiltration endpoints left in Java/Kotlin sources."
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
